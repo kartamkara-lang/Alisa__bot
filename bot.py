@@ -110,7 +110,7 @@ async def on_message(message):
 
             try:
                 response = await ai_client.aio.models.generate_content(
-                    model="gemini-2.5-flash",
+                   model="gemini-3-flash-preview",
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,

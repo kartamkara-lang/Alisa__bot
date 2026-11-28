@@ -1,3 +1,7 @@
 disnake
 google-genai
 aiohttp
+aiofiles
+PyNaCl
+Pillow
+

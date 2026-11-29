@@ -1,27 +1,21 @@
 import os
 import json
 import random
-import io
 import asyncio
-import aiohttp
 import aiofiles
 import disnake
 from disnake.ext import commands
 from google import genai
 from google.genai import types
 from collections import deque
-from PIL import Image, ImageDraw, ImageFont
 from keep_alive import start_web_server
 
-# ================= НАСТРОЙКИ =================
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 HISTORY_FILE = "history.json"
-
-# Настройки активности (спокойный режим):
 RANDOM_REPLY_CHANCE = 0.10   # 10% шанс вставить 5 копеек без тега (примерно 1 из 10 сообщений)
-TRIGGER_REPLY_CHANCE = 0.40  # 40% шанс ответить, если в чате упомянули её имя или имена друзей
+TRIGGER_REPLY_CHANCE = 0.40  # 40% шанс ответить на имя Алисы или друзей
 TRIGGER_WORDS = ["алис", "флуди", "кирилл", "стас", "мастюнк", "славик", "чай", "тарас", "салатик"]
 
 SYSTEM_PROMPT = """
@@ -44,7 +38,6 @@ SYSTEM_PROMPT = """
 3. Ты добрая и милая, но не скучная: любишь вставить свои 5 копеек в разговор, подколоть, посмеяться или поддержать.
 4. Иногда, когда это идеально вписывается в ситуацию или шутку, можешь аккуратно вставить мат, но без злобы и агрессии.
 """
-# =============================================
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 chat_history = deque(maxlen=1000)
@@ -62,25 +55,21 @@ safety_settings = [
     types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold=types.HarmBlockThreshold.BLOCK_NONE),
 ]
 
-# --- ФУНКЦИИ ПАМЯТИ ---
 def load_history():
     if os.path.exists(HISTORY_FILE):
         try:
             with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                chat_history.extend(data)
-                print(f"Загружено {len(chat_history)} сообщений из памяти.")
+                chat_history.extend(json.load(f))
         except Exception as e:
-            print(f"Ошибка загрузки памяти: {e}")
+            print(f"Ошибка загрузки: {e}")
 
 async def save_history():
     try:
         async with aiofiles.open(HISTORY_FILE, "w", encoding="utf-8") as f:
             await f.write(json.dumps(list(chat_history), ensure_ascii=False, indent=2))
     except Exception as e:
-        print(f"Ошибка сохранения памяти: {e}")
+        print(f"Ошибка сохранения: {e}")
 
-# --- СОБЫТИЯ ---
 @bot.event
 async def on_ready():
     global web_server_started
@@ -108,29 +97,20 @@ async def on_message(message):
     
     msg_lower = message.content.lower()
     has_trigger = any(word in msg_lower for word in TRIGGER_WORDS)
-    
-    should_chime_in = (
-        (has_trigger and random.random() < TRIGGER_REPLY_CHANCE)
-        or (random.random() < RANDOM_REPLY_CHANCE)
-    )
+    should_chime_in = (has_trigger and random.random() < TRIGGER_REPLY_CHANCE) or (random.random() < RANDOM_REPLY_CHANCE)
 
     if is_mentioned or is_reply_to_bot or should_chime_in:
         async with message.channel.typing():
             if is_mentioned or is_reply_to_bot:
-                # Берем 300 последних реплик, чтобы не упираться в минутный лимит слов Google
                 context_text = "\n".join(list(chat_history)[-300:])
                 prompt = f"Последние сообщения в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле."
             else:
                 context_text = "\n".join(list(chat_history)[-80:])
-                prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор (прокомментировать последнее сообщение от {author_name} или общую тему). Напиши короткую, живую и естественную реплику."
+                prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор. Напиши короткую, живую реплику."
 
             reply_text = None
             last_error = None
-            
-            # Пробуем сначала основную модель, а если лимит исчерпан — запасную легкую модель
-            models_to_try = ["gemini-3.8-flash", "gemini-3.8-flash-lite"]
-            
-            for model_name in models_to_try:
+            for model_name in ["gemini-3.8-flash", "gemini-3.8-flash-lite"]:
                 try:
                     response = await ai_client.aio.models.generate_content(
                         model=model_name,
@@ -147,13 +127,12 @@ async def on_message(message):
                         break
                 except Exception as e:
                     last_error = e
-                    print(f"Модель {model_name} выдала ошибку: {e}")
+                    print(f"Ошибка {model_name}: {e}")
                     await asyncio.sleep(2)
 
             if reply_text:
                 chat_history.append(f"{bot.user.display_name} (Ты): {reply_text}")
                 bot.loop.create_task(save_history())
-                
                 if is_mentioned or is_reply_to_bot or random.random() < 0.5:
                     await message.reply(reply_text)
                 else:
@@ -164,60 +143,23 @@ async def on_message(message):
 
     await bot.process_commands(message)
 
-# --- СЛЭШ-КОМАНДЫ ---
-
-@bot.slash_command(description="Позвать меня в голосовой канал посидеть вместе")
+@bot.slash_command(description="Позвать меня в голосовой канал")
 async def join(inter: disnake.ApplicationCommandInteraction):
     if not inter.author.voice:
-        return await inter.response.send_message("заходи сначала сам в голосовой канал, а я подтянусь)", ephemeral=True)
-    
+        return await inter.response.send_message("заходи сначала сам в войс, а я подтянусь)", ephemeral=True)
     channel = inter.author.voice.channel
     if inter.guild.voice_client:
         await inter.guild.voice_client.move_to(channel)
     else:
         await channel.connect()
-    
     await inter.response.send_message(f"уже бегу к вам в **{channel.name}** 💕")
 
 @bot.slash_command(description="Отпустить меня из голосового канала")
 async def leave(inter: disnake.ApplicationCommandInteraction):
     if inter.guild.voice_client:
         await inter.guild.voice_client.disconnect()
-        await inter.response.send_message("всё, выхожу из войса, если что — зовите)")
+        await inter.response.send_message("всё, выхожу из войса)")
     else:
-        await inter.response.send_message("так я и так не в голосовом канале 😅", ephemeral=True)
+        await inter.response.send_message("так я и так не в войсе 😅", ephemeral=True)
 
-@bot.slash_command(description="Сделать смешной демотиватор с аватаркой друга")
-async def meme(
-    inter: disnake.ApplicationCommandInteraction,
-    user: disnake.Member = commands.Param(description="Чью аватарку берем?"),
-    top_text: str = commands.Param(description="Крупный заголовок снизу"),
-    bottom_text: str = commands.Param(default="", description="Мелкая подпись (необязательно)")
-):
-    await inter.response.defer()
-    
-    try:
-        avatar_url = user.display_avatar.with_size(512).url
-        async with aiohttp.ClientSession() as session:
-            async with session.get(avatar_url) as resp:
-                avatar_bytes = await resp.read()
-
-        avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGB").resize((450, 450))
-        
-        canvas = Image.new("RGB", (600, 650), color=(0, 0, 0))
-        draw = ImageDraw.Draw(canvas)
-        
-        draw.rectangle([(70, 45), (530, 505)], outline="white", width=3)
-        canvas.paste(avatar, (75, 50))
-        
-        font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
-        if os.path.exists(font_path):
-            font_big = ImageFont.truetype(font_path, 34)
-            font_small = ImageFont.truetype(font_path, 20)
-        else:
-            font_big = ImageFont.load_default()
-            font_small = ImageFont.load_default()
-
-        draw.text((300, 545), top_text.upper(), fill="white", font=font_big, anchor="mm")
-        if bottom_text:
-           draw.text((300, 595), bottom_text, fill="white", font=font_small, anchor="mm")
+bot.run(DISCORD_TOKEN)

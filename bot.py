@@ -220,3 +220,4 @@ async def meme(
 
         draw.text((300, 545), top_text.upper(), fill="white", font=font_big, anchor="mm")
         if bottom_text:
+           draw.text((300, 595), bottom_text, fill="white", font=font_small, anchor="mm")

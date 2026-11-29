@@ -111,7 +111,6 @@ async def on_message(message):
                             system_instruction=SYSTEM_PROMPT,
                             temperature=0.95,
                             max_output_tokens=90,
-                            thinking_config=types.ThinkingConfig(thinking_level="minimal"),
                             safety_settings=safety_settings,
                         )
                     )

@@ -19,9 +19,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 HISTORY_FILE = "history.json"
 
-# Настройки того, как часто она вставляет свои 5 копеек:
-RANDOM_REPLY_CHANCE = 0.25   # 0.25 = 25% (вставляет 5 копеек примерно в каждое 4-е сообщение)
-TRIGGER_REPLY_CHANCE = 0.70  # 0.70 = 70% (если упомянули её имя или имена друзей без тега @)
+# Настройки активности (спокойный режим):
+RANDOM_REPLY_CHANCE = 0.10   # 10% шанс вставить 5 копеек без тега (примерно 1 из 10 сообщений)
+TRIGGER_REPLY_CHANCE = 0.40  # 40% шанс ответить, если в чате упомянули её имя или имена друзей
 TRIGGER_WORDS = ["алис", "флуди", "кирилл", "стас", "мастюнк", "славик", "чай", "тарас", "салатик"]
 
 SYSTEM_PROMPT = """
@@ -93,7 +93,9 @@ async def on_message(message):
 
     author_name = f"{message.author.display_name} ({message.author.name})"
     chat_history.append(f"{author_name}: {message.content}")
-    await save_history()
+    
+    # Сохраняем историю в фоне, не задерживая ответ
+    bot.loop.create_task(save_history())
 
     is_mentioned = bot.user in message.mentions
     is_reply_to_bot = (
@@ -102,11 +104,9 @@ async def on_message(message):
         and message.reference.resolved.author == bot.user
     )
     
-    # Проверяем, есть ли в сообщении триггерные слова (имя Алисы или ребят)
     msg_lower = message.content.lower()
     has_trigger = any(word in msg_lower for word in TRIGGER_WORDS)
     
-    # Определяем, будет ли она вставлять 5 копеек без прямого тега
     should_chime_in = (
         (has_trigger and random.random() < TRIGGER_REPLY_CHANCE)
         or (random.random() < RANDOM_REPLY_CHANCE)
@@ -114,11 +114,13 @@ async def on_message(message):
 
     if is_mentioned or is_reply_to_bot or should_chime_in:
         async with message.channel.typing():
-            context_text = "\n".join(chat_history)
-            
             if is_mentioned or is_reply_to_bot:
-                prompt = f"Последние сообщения в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле."
+                # При прямом обращении используем ВСЮ память (до 1000 сообщений)
+                context_text = "\n".join(chat_history)
+                prompt = f"Последние 1000 сообщений в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле, опираясь на всю память чата."
             else:
+                # Для быстрых "5 копеек" берем последние 150 сообщений, чтобы отвечала мгновенно
+                context_text = "\n".join(list(chat_history)[-150:])
                 prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор (прокомментировать последнее сообщение от {author_name} или общую тему). Напиши короткую, живую и естественную реплику, как обычный друг в чате."
 
             try:
@@ -128,14 +130,15 @@ async def on_message(message):
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,
                         temperature=0.95,
+                        max_output_tokens=150,
+                        thinking_config=types.ThinkingConfig(thinking_budget=0),
                         safety_settings=safety_settings,
                     )
                 )
                 reply_text = response.text
                 chat_history.append(f"{bot.user.display_name} (Ты): {reply_text}")
-                await save_history()
+                bot.loop.create_task(save_history())
                 
-                # Если ответила по тегу — делает Reply, если просто вставляет 5 копеек — пишет обычным сообщением в чат (или 50/50)
                 if is_mentioned or is_reply_to_bot or random.random() < 0.5:
                     await message.reply(reply_text)
                 else:
@@ -214,12 +217,3 @@ async def meme(
         
     except Exception as e:
         print(f"Ошибка создания мема: {e}")
-        await inter.edit_original_response(content="ой, у меня краски разлились, не получилось картинку сделать(")
-
-while True:
-    try:
-        bot.run(DISCORD_TOKEN)
-    except Exception as e:
-        print(f"Сбой подключения к Discord: {e}. Перезапуск через 30 секунд...")
-        time.sleep(30)
-

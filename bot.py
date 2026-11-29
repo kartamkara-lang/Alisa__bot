@@ -110,7 +110,7 @@ async def on_message(message):
 
             try:
                 response = await ai_client.aio.models.generate_content(
-                    model="gemini-2.5-flash",
+                    model="gemini-3.8-flash",
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,
@@ -126,8 +126,7 @@ async def on_message(message):
             except Exception as e:
                 print(f"Ошибка генерации: {e}")
                 if is_mentioned or is_reply_to_bot:
-                    # Временно выводим причину сбоя, чтобы сразу понять, если проблема в ключе
-                    await message.reply(f"блин, у меня что-то инет залагал (причина: {e})")
+                    await message.reply("блин, у меня что-то инет залагал, повтори еще раз(")
 
     await bot.process_commands(message)
 
@@ -199,7 +198,6 @@ async def meme(
         print(f"Ошибка создания мема: {e}")
         await inter.edit_original_response(content="ой, у меня краски разлились, не получилось картинку сделать(")
 
-# Защита от падения при временных сбоях Discord
 while True:
     try:
         bot.run(DISCORD_TOKEN)

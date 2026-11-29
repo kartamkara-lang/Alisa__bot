@@ -2,7 +2,7 @@ import os
 import json
 import random
 import io
-import time
+import asyncio
 import aiohttp
 import aiofiles
 import disnake
@@ -48,6 +48,7 @@ SYSTEM_PROMPT = """
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 chat_history = deque(maxlen=1000)
+web_server_started = False
 
 intents = disnake.Intents.default()
 intents.message_content = True
@@ -82,8 +83,11 @@ async def save_history():
 # --- СОБЫТИЯ ---
 @bot.event
 async def on_ready():
-    load_history()
-    await start_web_server()
+    global web_server_started
+    if not web_server_started:
+        load_history()
+        await start_web_server()
+        web_server_started = True
     print(f"{bot.user} в сети и готова общаться!")
 
 @bot.event
@@ -93,8 +97,6 @@ async def on_message(message):
 
     author_name = f"{message.author.display_name} ({message.author.name})"
     chat_history.append(f"{author_name}: {message.content}")
-    
-    # Сохраняем историю в фоне, не задерживая ответ
     bot.loop.create_task(save_history())
 
     is_mentioned = bot.user in message.mentions
@@ -115,27 +117,36 @@ async def on_message(message):
     if is_mentioned or is_reply_to_bot or should_chime_in:
         async with message.channel.typing():
             if is_mentioned or is_reply_to_bot:
-                # При прямом обращении используем ВСЮ память (до 1000 сообщений)
                 context_text = "\n".join(chat_history)
-                prompt = f"Последние 1000 сообщений в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле, опираясь на всю память чата."
+                prompt = f"Последние 1000 сообщений в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле."
             else:
-                # Для быстрых "5 копеек" берем последние 150 сообщений, чтобы отвечала мгновенно
                 context_text = "\n".join(list(chat_history)[-150:])
-                prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор (прокомментировать последнее сообщение от {author_name} или общую тему). Напиши короткую, живую и естественную реплику, как обычный друг в чате."
+                prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор (прокомментировать последнее сообщение от {author_name} или общую тему). Напиши короткую, живую и естественную реплику."
 
-            try:
-                response = await ai_client.aio.models.generate_content(
-                    model="gemini-3.8-flash",
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        temperature=0.95,
-                        max_output_tokens=150,
-                        thinking_config=types.ThinkingConfig(thinking_budget=0),
-                        safety_settings=safety_settings,
+            # Делаем до 2 попыток с небольшой паузой на случай временного лимита API
+            reply_text = None
+            last_error = None
+            for attempt in range(2):
+                try:
+                    response = await ai_client.aio.models.generate_content(
+                        model="gemini-3.8-flash",
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=SYSTEM_PROMPT,
+                            temperature=0.95,
+                            max_output_tokens=300,
+                            safety_settings=safety_settings,
+                        )
                     )
-                )
-                reply_text = response.text
+                    if response.text:
+                        reply_text = response.text
+                        break
+                except Exception as e:
+                    last_error = e
+                    print(f"Попытка {attempt + 1} не удалась: {e}")
+                    await asyncio.sleep(3)
+
+            if reply_text:
                 chat_history.append(f"{bot.user.display_name} (Ты): {reply_text}")
                 bot.loop.create_task(save_history())
                 
@@ -143,11 +154,9 @@ async def on_message(message):
                     await message.reply(reply_text)
                 else:
                     await message.channel.send(reply_text)
-                    
-            except Exception as e:
-                print(f"Ошибка генерации: {e}")
-                if is_mentioned or is_reply_to_bot:
-                    await message.reply("блин, у меня что-то инет залагал, повтори еще раз(")
+            elif is_mentioned or is_reply_to_bot:
+                print(f"Итоговая ошибка генерации: {last_error}")
+                await message.reply("блин, у меня что-то инет залагал, повтори еще раз(")
 
     await bot.process_commands(message)
 
@@ -213,7 +222,3 @@ async def meme(
         canvas.save(img_buffer, format="PNG")
         img_buffer.seek(0)
         
-        await inter.edit_original_response(file=disnake.File(img_buffer, filename="demotivator.png"))
-        
-    except Exception as e:
-        print(f"Ошибка создания мема: {e}")

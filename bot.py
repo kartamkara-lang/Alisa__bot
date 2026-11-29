@@ -123,7 +123,6 @@ async def on_message(message):
                 context_text = "\n".join(list(chat_history)[-150:])
                 prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор (прокомментировать последнее сообщение от {author_name} или общую тему). Напиши короткую, живую и естественную реплику."
 
-            # Делаем до 2 попыток с небольшой паузой на случай временного лимита API
             reply_text = None
             last_error = None
             for attempt in range(2):
@@ -222,3 +221,6 @@ async def meme(
         canvas.save(img_buffer, format="PNG")
         img_buffer.seek(0)
         
+        await inter.edit_original_response(file=disnake.File(img_buffer, filename="demotivator.png"))
+        
+    except Exception as e:

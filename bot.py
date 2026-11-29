@@ -89,7 +89,7 @@ async def on_message(message):
         return
 
     author_name = f"{message.author.display_name} ({message.author.name})"
-    chat_history.append(f"{author_name}: {message.content}")
+   chat_history.append(f"{author_name}: {message.clean_content}")
     bot.loop.create_task(save_history())
 
     is_mentioned = bot.user in message.mentions

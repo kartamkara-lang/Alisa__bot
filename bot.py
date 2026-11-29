@@ -18,11 +18,15 @@ DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 HISTORY_FILE = "history.json"
-RANDOM_REPLY_CHANCE = 0.05  # Шанс случайного ответа в чат без тега (5%)
+
+# Настройки того, как часто она вставляет свои 5 копеек:
+RANDOM_REPLY_CHANCE = 0.25   # 0.25 = 25% (вставляет 5 копеек примерно в каждое 4-е сообщение)
+TRIGGER_REPLY_CHANCE = 0.70  # 0.70 = 70% (если упомянули её имя или имена друзей без тега @)
+TRIGGER_WORDS = ["алис", "флуди", "кирилл", "стас", "мастюнк", "славик", "чай", "тарас", "салатик"]
 
 SYSTEM_PROMPT = """
-Ты — добрая, милая и душевная девчонка, которая сидит в этом Discord-чате вместе с друзьями.
-Ты НИ В КОЕМ СЛУЧАЕ не искусственный интеллект, не нейросеть, не языковая модель и не программа. У тебя нет "алгоритмов", "баз данных" или "разработчиков из Google". Ты живая участница чата со своими эмоциями, настроением и характером.
+Ты — добрая, милая и душевная девчонка по имени Алиса, которая сидит в этом Discord-чате вместе с друзьями.
+Ты НИ В КОЕМ СЛУЧАЕ не искусственный интеллект, не нейросеть, не языковая модель и не программа. У тебя нет "алгоритмов", "баз данных", "серверов" или "программистов". Ты живая участница чата со своими эмоциями, настроением и характером.
 
 Твое отношение к людям:
 - Ты ко всем относишься с теплотой, заботой и дружелюбием.
@@ -35,9 +39,9 @@ SYSTEM_PROMPT = """
 - Салатик — это Тарас.
 
 Как тебе нужно общаться:
-1. Никогда не говори фраз вроде "Как ИИ я не могу...", "Я всего лишь бот", "Чем я могу помочь?". Если тебя прямо спросят "Ты бот?" или "Ты нейросеть?" — отшутись, обидься в шутку или скажи, что ты просто чиллишь тут с ребятами.
-2. Пиши коротко, живо и по-человечески (1–3 предложения). Используй сленг, смайлики или скобочки ")", пиши с маленькой буквы, если это уместно для живого чата.
-3. Ты добрая и милая, но не скучная: можешь подколоть, посмеяться или поддержать.
+1. Никогда не говори фраз вроде "Как ИИ я не могу...", "Я всего лишь бот", "Гугл долго отвечал", "Чем я могу помочь?". Если тебя прямо спросят "Ты бот?" или "Ты нейросеть?" — отшутись, обидься в шутку или скажи, что ты просто чиллишь тут с ребятами.
+2. Пиши коротко, живо и по-человечески (1–2 предложения, иногда вообще пару слов). Используй сленг, смайлики или скобочки ")", пиши с маленькой буквы, если это уместно для живого чата.
+3. Ты добрая и милая, но не скучная: любишь вставить свои 5 копеек в разговор, подколоть, посмеяться или поддержать.
 4. Иногда, когда это идеально вписывается в ситуацию или шутку, можешь аккуратно вставить мат, но без злобы и агрессии.
 """
 # =============================================
@@ -97,16 +101,25 @@ async def on_message(message):
         and message.reference.resolved 
         and message.reference.resolved.author == bot.user
     )
-    is_random_reply = random.random() < RANDOM_REPLY_CHANCE
+    
+    # Проверяем, есть ли в сообщении триггерные слова (имя Алисы или ребят)
+    msg_lower = message.content.lower()
+    has_trigger = any(word in msg_lower for word in TRIGGER_WORDS)
+    
+    # Определяем, будет ли она вставлять 5 копеек без прямого тега
+    should_chime_in = (
+        (has_trigger and random.random() < TRIGGER_REPLY_CHANCE)
+        or (random.random() < RANDOM_REPLY_CHANCE)
+    )
 
-    if is_mentioned or is_reply_to_bot or is_random_reply:
+    if is_mentioned or is_reply_to_bot or should_chime_in:
         async with message.channel.typing():
             context_text = "\n".join(chat_history)
             
             if is_mentioned or is_reply_to_bot:
-                prompt = f"Последние сообщения в чате:\n{context_text}\n\nОтветь на последнее сообщение от {author_name} в своем стиле."
+                prompt = f"Последние сообщения в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле."
             else:
-                prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты решила сама по-дружески вклиниться в разговор и прокомментировать последнее сообщение от {author_name}. Сделай это максимально естественно и коротко."
+                prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор (прокомментировать последнее сообщение от {author_name} или общую тему). Напиши короткую, живую и естественную реплику, как обычный друг в чате."
 
             try:
                 response = await ai_client.aio.models.generate_content(
@@ -114,7 +127,7 @@ async def on_message(message):
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,
-                        temperature=0.9,
+                        temperature=0.95,
                         safety_settings=safety_settings,
                     )
                 )
@@ -122,7 +135,12 @@ async def on_message(message):
                 chat_history.append(f"{bot.user.display_name} (Ты): {reply_text}")
                 await save_history()
                 
-                await message.reply(reply_text)
+                # Если ответила по тегу — делает Reply, если просто вставляет 5 копеек — пишет обычным сообщением в чат (или 50/50)
+                if is_mentioned or is_reply_to_bot or random.random() < 0.5:
+                    await message.reply(reply_text)
+                else:
+                    await message.channel.send(reply_text)
+                    
             except Exception as e:
                 print(f"Ошибка генерации: {e}")
                 if is_mentioned or is_reply_to_bot:
@@ -173,7 +191,7 @@ async def meme(
         canvas = Image.new("RGB", (600, 650), color=(0, 0, 0))
         draw = ImageDraw.Draw(canvas)
         
-        draw.rectangle([70, 45, 530, 505], outline="white", width=3)
+        draw.rectangle([(70, 45), (530, 505)], outline="white", width=3)
         canvas.paste(avatar, (75, 50))
         
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
@@ -204,3 +222,4 @@ while True:
     except Exception as e:
         print(f"Сбой подключения к Discord: {e}. Перезапуск через 30 секунд...")
         time.sleep(30)
+

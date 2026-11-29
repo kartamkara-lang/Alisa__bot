@@ -2,6 +2,7 @@ import os
 import json
 import random
 import io
+import time
 import aiohttp
 import aiofiles
 import disnake
@@ -17,7 +18,7 @@ DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 HISTORY_FILE = "history.json"
-RANDOM_REPLY_CHANCE = 0.05  # Шанс случайного ответа в чат без тега (0.05 = 5%, примерно 1 из 20 сообщений)
+RANDOM_REPLY_CHANCE = 0.05  # Шанс случайного ответа в чат без тега (5%)
 
 SYSTEM_PROMPT = """
 Ты — добрая, милая и душевная девчонка, которая сидит в этом Discord-чате вместе с друзьями.
@@ -96,7 +97,6 @@ async def on_message(message):
         and message.reference.resolved 
         and message.reference.resolved.author == bot.user
     )
-    # Случайный шанс влезть в разговор самостоятельно
     is_random_reply = random.random() < RANDOM_REPLY_CHANCE
 
     if is_mentioned or is_reply_to_bot or is_random_reply:
@@ -110,7 +110,7 @@ async def on_message(message):
 
             try:
                 response = await ai_client.aio.models.generate_content(
-                   model="gemini-3-flash-preview",
+                    model="gemini-2.5-flash",
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,
@@ -126,13 +126,13 @@ async def on_message(message):
             except Exception as e:
                 print(f"Ошибка генерации: {e}")
                 if is_mentioned or is_reply_to_bot:
-                    await message.reply("блин, у меня что-то инет залагал, повтори еще раз(")
+                    # Временно выводим причину сбоя, чтобы сразу понять, если проблема в ключе
+                    await message.reply(f"блин, у меня что-то инет залагал (причина: {e})")
 
     await bot.process_commands(message)
 
 # --- СЛЭШ-КОМАНДЫ ---
 
-# 1. Зайти в голосовой канал
 @bot.slash_command(description="Позвать меня в голосовой канал посидеть вместе")
 async def join(inter: disnake.ApplicationCommandInteraction):
     if not inter.author.voice:
@@ -146,7 +146,6 @@ async def join(inter: disnake.ApplicationCommandInteraction):
     
     await inter.response.send_message(f"уже бегу к вам в **{channel.name}** 💕")
 
-# 2. Выйти из голосового канала
 @bot.slash_command(description="Отпустить меня из голосового канала")
 async def leave(inter: disnake.ApplicationCommandInteraction):
     if inter.guild.voice_client:
@@ -155,7 +154,6 @@ async def leave(inter: disnake.ApplicationCommandInteraction):
     else:
         await inter.response.send_message("так я и так не в голосовом канале 😅", ephemeral=True)
 
-# 3. Сделать мем-демотиватор с аватаркой
 @bot.slash_command(description="Сделать смешной демотиватор с аватаркой друга")
 async def meme(
     inter: disnake.ApplicationCommandInteraction,
@@ -166,7 +164,6 @@ async def meme(
     await inter.response.defer()
     
     try:
-        # Скачиваем аватарку пользователя
         avatar_url = user.display_avatar.with_size(512).url
         async with aiohttp.ClientSession() as session:
             async with session.get(avatar_url) as resp:
@@ -174,15 +171,12 @@ async def meme(
 
         avatar = Image.open(io.BytesIO(avatar_bytes)).convert("RGB").resize((450, 450))
         
-        # Создаем черный фон демотиватора
         canvas = Image.new("RGB", (600, 650), color=(0, 0, 0))
         draw = ImageDraw.Draw(canvas)
         
-        # Белая рамка вокруг фото
         draw.rectangle([70, 45, 530, 505], outline="white", width=3)
         canvas.paste(avatar, (75, 50))
         
-        # Загружаем шрифт с поддержкой кириллицы (стандартный шрифт Linux на Render)
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
         if os.path.exists(font_path):
             font_big = ImageFont.truetype(font_path, 34)
@@ -191,12 +185,10 @@ async def meme(
             font_big = ImageFont.load_default()
             font_small = ImageFont.load_default()
 
-        # Рисуем текст по центру
         draw.text((300, 545), top_text.upper(), fill="white", font=font_big, anchor="mm")
         if bottom_text:
             draw.text((300, 595), bottom_text, fill="white", font=font_small, anchor="mm")
 
-        # Сохраняем в буфер и отправляем
         img_buffer = io.BytesIO()
         canvas.save(img_buffer, format="PNG")
         img_buffer.seek(0)
@@ -207,4 +199,10 @@ async def meme(
         print(f"Ошибка создания мема: {e}")
         await inter.edit_original_response(content="ой, у меня краски разлились, не получилось картинку сделать(")
 
-bot.run(DISCORD_TOKEN)
+# Защита от падения при временных сбоях Discord
+while True:
+    try:
+        bot.run(DISCORD_TOKEN)
+    except Exception as e:
+        print(f"Сбой подключения к Discord: {e}. Перезапуск через 30 секунд...")
+        time.sleep(30)

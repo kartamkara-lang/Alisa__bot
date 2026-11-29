@@ -224,3 +224,7 @@ async def meme(
         await inter.edit_original_response(file=disnake.File(img_buffer, filename="demotivator.png"))
         
     except Exception as e:
+        print(f"Ошибка создания мема: {e}")
+        await inter.edit_original_response(content="ой, у меня краски разлились, не получилось картинку сделать(")
+
+bot.run(DISCORD_TOKEN)

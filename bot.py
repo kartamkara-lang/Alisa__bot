@@ -117,18 +117,23 @@ async def on_message(message):
     if is_mentioned or is_reply_to_bot or should_chime_in:
         async with message.channel.typing():
             if is_mentioned or is_reply_to_bot:
-                context_text = "\n".join(chat_history)
-                prompt = f"Последние 1000 сообщений в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле."
+                # Берем 300 последних реплик, чтобы не упираться в минутный лимит слов Google
+                context_text = "\n".join(list(chat_history)[-300:])
+                prompt = f"Последние сообщения в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле."
             else:
-                context_text = "\n".join(list(chat_history)[-150:])
+                context_text = "\n".join(list(chat_history)[-80:])
                 prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор (прокомментировать последнее сообщение от {author_name} или общую тему). Напиши короткую, живую и естественную реплику."
 
             reply_text = None
             last_error = None
-            for attempt in range(2):
+            
+            # Пробуем сначала основную модель, а если лимит исчерпан — запасную легкую модель
+            models_to_try = ["gemini-3.8-flash", "gemini-3.8-flash-lite"]
+            
+            for model_name in models_to_try:
                 try:
                     response = await ai_client.aio.models.generate_content(
-                        model="gemini-3.8-flash",
+                        model=model_name,
                         contents=prompt,
                         config=types.GenerateContentConfig(
                             system_instruction=SYSTEM_PROMPT,
@@ -142,8 +147,8 @@ async def on_message(message):
                         break
                 except Exception as e:
                     last_error = e
-                    print(f"Попытка {attempt + 1} не удалась: {e}")
-                    await asyncio.sleep(3)
+                    print(f"Модель {model_name} выдала ошибку: {e}")
+                    await asyncio.sleep(2)
 
             if reply_text:
                 chat_history.append(f"{bot.user.display_name} (Ты): {reply_text}")
@@ -154,8 +159,8 @@ async def on_message(message):
                 else:
                     await message.channel.send(reply_text)
             elif is_mentioned or is_reply_to_bot:
-                print(f"Итоговая ошибка генерации: {last_error}")
-                await message.reply("блин, у меня что-то инет залагал, повтори еще раз(")
+                print(f"Итоговая ошибка: {last_error}")
+                await message.reply("блин, у меня что-то инет залагал, напиши через полминутки(")
 
     await bot.process_commands(message)
 
@@ -215,16 +220,3 @@ async def meme(
 
         draw.text((300, 545), top_text.upper(), fill="white", font=font_big, anchor="mm")
         if bottom_text:
-            draw.text((300, 595), bottom_text, fill="white", font=font_small, anchor="mm")
-
-        img_buffer = io.BytesIO()
-        canvas.save(img_buffer, format="PNG")
-        img_buffer.seek(0)
-        
-        await inter.edit_original_response(file=disnake.File(img_buffer, filename="demotivator.png"))
-        
-    except Exception as e:
-        print(f"Ошибка создания мема: {e}")
-        await inter.edit_original_response(content="ой, у меня краски разлились, не получилось картинку сделать(")
-
-bot.run(DISCORD_TOKEN)

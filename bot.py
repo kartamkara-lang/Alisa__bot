@@ -13,6 +13,9 @@ from keep_alive import start_web_server
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
+# Поддержка одного или нескольких ключей через запятую
+API_KEYS = [k.strip() for k in (GEMINI_API_KEY or "").split(",") if k.strip()]
+
 HISTORY_FILE = "history.json"
 RANDOM_REPLY_CHANCE = 0.10   # 10% шанс вставить 5 копеек без тега (примерно 1 из 10 сообщений)
 TRIGGER_REPLY_CHANCE = 0.40  # 40% шанс ответить на имя Алисы или друзей
@@ -37,10 +40,11 @@ SYSTEM_PROMPT = """
 2. Пиши коротко, живо и по-человечески (1–2 предложения, иногда вообще пару слов). Используй сленг, смайлики или скобочки ")", пиши с маленькой буквы, если это уместно для живого чата.
 3. Ты добрая и милая, но не скучная: любишь вставить свои 5 копеек в разговор, подколоть, посмеяться или поддержать.
 4. Иногда, когда это идеально вписывается в ситуацию или шутку, можешь аккуратно вставить мат, но без злобы и агрессии.
+5. Отвечай СТРОГО на русском языке. Никогда не пиши английские фразы, служебные команды или куски инструкций.
 """
 
-ai_client = genai.Client(api_key=GEMINI_API_KEY)
-chat_history = deque(maxlen=1000)
+# Память сокращена до 300 сообщений для высокой скорости и экономии лимитов
+chat_history = deque(maxlen=300)
 web_server_started = False
 
 intents = disnake.Intents.default()
@@ -102,23 +106,29 @@ async def on_message(message):
     if is_mentioned or is_reply_to_bot or should_chime_in:
         async with message.channel.typing():
             if is_mentioned or is_reply_to_bot:
-                context_text = "\n".join(list(chat_history)[-300:])
+                # При теге читает всю память (300 сообщений)
+                context_text = "\n".join(chat_history)
                 prompt = f"Последние сообщения в чате:\n{context_text}\n\nК тебе обратились напрямую. Ответь на последнее сообщение от {author_name} в своем стиле."
             else:
-                context_text = "\n".join(list(chat_history)[-80:])
+                # Для быстрых 5 копеек берет только последние 40 сообщений
+                context_text = "\n".join(list(chat_history)[-40:])
                 prompt = f"Последние сообщения в чате:\n{context_text}\n\nТебя не тегали, но ты читаешь чат и решила вставить свои 5 копеек в разговор. Напиши короткую, живую реплику."
 
             reply_text = None
             last_error = None
-            for model_name in ["gemini-3.8-flash", "gemini-3.8-flash-lite"]:
+            keys_pool = API_KEYS.copy()
+            random.shuffle(keys_pool)
+
+            for key in keys_pool:
                 try:
-                    response = await ai_client.aio.models.generate_content(
-                        model=model_name,
+                    client = genai.Client(api_key=key)
+                    response = await client.aio.models.generate_content(
+                        model="gemini-3.8-flash",
                         contents=prompt,
                         config=types.GenerateContentConfig(
                             system_instruction=SYSTEM_PROMPT,
                             temperature=0.95,
-                            max_output_tokens=300,
+                            max_output_tokens=200,
                             safety_settings=safety_settings,
                         )
                     )
@@ -127,8 +137,8 @@ async def on_message(message):
                         break
                 except Exception as e:
                     last_error = e
-                    print(f"Ошибка {model_name}: {e}")
-                    await asyncio.sleep(2)
+                    print(f"Ошибка API: {e}")
+                    await asyncio.sleep(1)
 
             if reply_text:
                 chat_history.append(f"{bot.user.display_name} (Ты): {reply_text}")

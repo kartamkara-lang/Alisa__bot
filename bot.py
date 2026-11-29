@@ -13,13 +13,12 @@ from keep_alive import start_web_server
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
-# Создаем постоянные подключения при запуске (не пересоздаем при каждом сообщении)
 API_KEYS = [k.strip() for k in (GEMINI_API_KEY or "").split(",") if k.strip()]
 CLIENTS = [genai.Client(api_key=k) for k in API_KEYS]
 
 HISTORY_FILE = "history.json"
-RANDOM_REPLY_CHANCE = 0.10   # 10% шанс вставить 5 копеек без тега (примерно 1 из 10 сообщений)
-TRIGGER_REPLY_CHANCE = 0.40  # 40% шанс ответить на имя Алисы или друзей
+RANDOM_REPLY_CHANCE = 0.10
+TRIGGER_REPLY_CHANCE = 0.40
 TRIGGER_WORDS = ["алис", "флуди", "кирилл", "стас", "мастюнк", "славик", "чай", "тарас", "салатик"]
 
 SYSTEM_PROMPT = """
@@ -89,7 +88,7 @@ async def on_message(message):
         return
 
     author_name = f"{message.author.display_name} ({message.author.name})"
-   chat_history.append(f"{author_name}: {message.clean_content}")
+    chat_history.append(f"{author_name}: {message.clean_content}")
     bot.loop.create_task(save_history())
 
     is_mentioned = bot.user in message.mentions
@@ -99,7 +98,7 @@ async def on_message(message):
         and message.reference.resolved.author == bot.user
     )
     
-    msg_lower = message.content.lower()
+    msg_lower = message.clean_content.lower()
     has_trigger = any(word in msg_lower for word in TRIGGER_WORDS)
     should_chime_in = (has_trigger and random.random() < TRIGGER_REPLY_CHANCE) or (random.random() < RANDOM_REPLY_CHANCE)
 
@@ -170,4 +169,3 @@ async def leave(inter: disnake.ApplicationCommandInteraction):
         await inter.response.send_message("так я и так не в войсе 😅", ephemeral=True)
 
 bot.run(DISCORD_TOKEN)
-
